@@ -77,7 +77,14 @@ Copy the `electronhub-images.test.ts` skeleton (in-memory DB, seeded
 - 429 upstream → MediaError 429 with `retryAfterMs` (Google sends Retry-After)
 - no-key path → 401
 
-### 3. Docs
+### 3. Model discovery (`server/src/services/model-discovery.ts`)
+
+The `KIND` regex table classifies model ids on `/v1/models` listing. `imagen`
+is covered (`/^imagen\d*$/`) but `gemini-2.5-flash-image` matches nothing —
+add `/-image$/` or `/flash-image/` to the image-kind rules so the model is
+recognised as an image model when the key's model list is probed.
+
+### 4. Docs
 
 One line in `docs/OVERVIEW.md` media section if it lists image platforms.
 
