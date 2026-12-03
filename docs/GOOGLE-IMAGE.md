@@ -2,6 +2,16 @@
 
 Upstream issue: https://github.com/tashfeenahmed/freellmapi/issues/2264
 
+**Status: implemented.** Adapter + tests + discovery marker + docs row all
+landed; 6498 server tests green, `tsc` clean, eslint clean. Deviations from the
+plan below: the model allowlist is the single verified route
+`gemini-2.5-flash-image` (house rule — untested ids 400 before any call), and
+the discovery marker is the standalone `image` token. Google's current docs
+steer new work at the Interactions API (`/v1beta/interactions`), but the audio
+case's host/auth/inlineData pattern on `:generateContent` is what this case
+mirrors; `responseModalities: ['TEXT', 'IMAGE']` is the documented set for
+image output.
+
 Scope of this branch: **txt2img only**, one model, one request shape. img2img
 editing is the model's headline feature but needs new API surface — design below,
 defer to a follow-up PR per CONTRIBUTING's "one change" rule.

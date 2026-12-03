@@ -14,7 +14,7 @@ Of the 105 built-in platforms, **70 use a dedicated adapter class** (many of the
 
 | Platform | Display name | Auth | Adapter | Notes |
 | --- | --- | --- | --- | --- |
-| `google` | Google Gemini | Keyed | Native (`GoogleProvider`) | Gemini wire format; 60s default timeout because Gemma reasoning variants take 20–60s on cold start. |
+| `google` | Google Gemini | Keyed | Native (`GoogleProvider`) | Gemini wire format; 60s default timeout because Gemma reasoning variants take 20–60s on cold start. The same key serves image generation (`gemini-2.5-flash-image` via generateContent) and Gemini TTS through `services/media.ts`. |
 | `groq` | Groq | Keyed | OpenAI-compat | Standard compatible endpoint at `api.groq.com/openai/v1`; [Orpheus speech](09-groq-speech.md) uses the same key. |
 | `cerebras` | Cerebras | Keyed | OpenAI-compat | `api.cerebras.ai/v1`. |
 | `zro` | Zro (MoonMath.ai) | Keyed | OpenAI-compat subclass | Selected routes share daily free usage, not monthly cash credits; no numeric quota inferred. Authenticated read-only key validation, documented alias identity checks, and hosted-catalog-only rows. [Setup and funding](zro.md). |

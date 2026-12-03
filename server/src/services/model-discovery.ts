@@ -307,6 +307,9 @@ const KIND_ID_MARKERS: ReadonlyArray<readonly [DiscoveredModelKind, RegExp]> = [
   ['image', /^kolors$/],
   ['image', /^imagen\d*$/],
   ['image', /^photomaker(v\d+)?$/],
+  // A standalone `image` token (gemini-2.5-flash-image, *-image-*) names an
+  // image-generation model; vision readers mark themselves vl/vision instead.
+  ['image', /^image$/],
 ];
 
 // Upstream type metadata beats the id when it exists: a few relays ship a

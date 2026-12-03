@@ -373,6 +373,14 @@ describe('non-chat kind inferred from the model id (#1051)', () => {
     expect(kindOf('dall-e-3')).toBe('image');
   });
 
+  it('classifies the Gemini Nano Banana image ids by their image token', () => {
+    expect(kindOf('gemini-2.5-flash-image')).toBe('image');
+    expect(kindOf('gemini-3.1-flash-image')).toBe('image');
+    expect(kindOf('gemini-3.1-flash-lite-image')).toBe('image');
+    // A bare token must not smuggle a kind into adjacent chat ids.
+    expect(kindOf('gemini-2.5-flash-imagee')).toBeUndefined();
+  });
+
   it('classifies embedding ids, including bare `embed` tokens', () => {
     expect(kindOf('text-embedding-3-small')).toBe('embedding');
     expect(kindOf('nomic-embed-text')).toBe('embedding');

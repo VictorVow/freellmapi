@@ -753,6 +753,61 @@ async function callImageProvider(
       const j = (await boundedMediaJson(r, MAX_IMAGE_JSON_BYTES)) as { images?: { url?: string }[]; data?: { url?: string }[] };
       return (j.images ?? j.data ?? []).map(i => ({ url: i.url }));
     }
+    case 'google': {
+      // Gemini image models (the Nano Banana family) answer generateContent on
+      // the same host and credential as the audio case below; the rendered
+      // image arrives as inlineData inside the candidate's parts, possibly
+      // alongside text parts. Only ids verified on the free tier are routed —
+      // a catalog row beyond the allowlist fails here before any provider call.
+      if (!key) throw new MediaError('google API key required', 401);
+      if (row.model_id !== 'gemini-2.5-flash-image') {
+        throw new MediaError('google images support only the tested free gemini-2.5-flash-image route', 400);
+      }
+      if (p.n !== undefined && p.n !== 1) throw new MediaError('google image models return one image per request', 400);
+      // Gemini takes an aspectRatio, not pixel dimensions; the common OpenAI
+      // sizes map onto it. Anything else is refused rather than silently
+      // re-shaped.
+      const aspect: Record<string, string> = { '1024x1024': '1:1', '1792x1024': '16:9', '1024x1792': '9:16' };
+      const ratio = p.size === undefined ? undefined : aspect[p.size];
+      if (p.size !== undefined && !ratio) {
+        throw new MediaError('google image models accept only 1024x1024, 1792x1024 or 1024x1792', 400);
+      }
+      if (!cpuCanRunSharp()) throw new MediaError('google images require a compatible image decoder', 502);
+      let sharp: typeof import('sharp').default;
+      try { sharp = (await import('sharp')).default; }
+      catch { throw new MediaError('google images require the optional image decoder', 502); }
+      const r = await mediaFetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${row.model_id}:generateContent`,
+        'google',
+        'image',
+        {
+          method: 'POST', redirect: 'error',
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: p.prompt }] }],
+            generationConfig: {
+              responseModalities: ['TEXT', 'IMAGE'],
+              ...(ratio ? { imageConfig: { aspectRatio: ratio } } : {}),
+            },
+          }),
+        },
+        180_000,
+        clientSignal,
+      );
+      const body = await boundedMediaJson(r, 32 * 1024 * 1024) as {
+        candidates?: { content?: { parts?: ({ inlineData?: { mimeType?: unknown; data?: unknown } } | null)[] } }[];
+      } | null;
+      const b64 = body?.candidates?.[0]?.content?.parts?.find(part => typeof part?.inlineData?.data === 'string')?.inlineData?.data as string;
+      if (!b64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) throw new MediaError('google returned no inline image', 502);
+      const bytes = Buffer.from(b64, 'base64');
+      const png = bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+      const jpeg = bytes.length > 4 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255 && bytes[bytes.length - 2] === 255 && bytes[bytes.length - 1] === 217;
+      const webp = bytes.length > 12 && bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP';
+      if (!png && !jpeg && !webp) throw new MediaError('google returned no recognized image', 502);
+      try { await sharp(bytes, { limitInputPixels: 16 * 1024 * 1024, failOn: 'warning' }).stats(); }
+      catch { throw new MediaError('google returned an invalid or oversized image', 502); }
+      return [{ b64_json: b64 }];
+    }
     default:
       throw new MediaError(`no image adapter for platform '${row.platform}'`, 500);
   }
