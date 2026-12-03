@@ -12,6 +12,16 @@ case's host/auth/inlineData pattern on `:generateContent` is what this case
 mirrors; `responseModalities: ['TEXT', 'IMAGE']` is the documented set for
 image output.
 
+**Live check (2026-12-03, real AI Studio key): every Google image model returns
+429 with `free_tier` `limit: 0` — image generation is paid-only at Google now.**
+`gemini-2.5-flash-image`, `gemini-3.1-flash-image(-preview)`,
+`gemini-3.1-flash-lite-image`, `gemini-3-pro-image(-preview)`,
+`nano-banana-pro-preview`, `gemini-nano-banana-2.1` — all advertised by
+`/v1beta/models`, all rejected on quota, not auth or schema. Reported on
+#2264. The adapter stays valid (the endpoint shape is verified up to the quota
+gate) but a genuinely-free catalog has no google image row to ship until
+Google restores a free quota; PR on hold unless the maintainer wants it.
+
 Scope of this branch: **txt2img only**, one model, one request shape. img2img
 editing is the model's headline feature but needs new API surface — design below,
 defer to a follow-up PR per CONTRIBUTING's "one change" rule.
