@@ -34,7 +34,7 @@ describe('Google image dispatch', () => {
     await runImageGeneration(MODEL, { prompt: 'circle', size });
     expect(JSON.parse(String(fetch.mock.calls[0][1]?.body)).generationConfig.imageConfig).toEqual({ aspectRatio: ratio });
   });
-  it.each([{ size: '512x512' }, { size: '1536x1024' }, { n: 2 }])('rejects options the model cannot honor without calling upstream %j', async params => {
+  it.each([{ size: '1200x1024' }, { size: '512x256' }, { n: 2 }])('rejects options the model cannot honor without calling upstream %j', async params => {
     seed(); const fetch = vi.spyOn(global, 'fetch');
     await expect(runImageGeneration(MODEL, { prompt: 'circle', ...params })).rejects.toMatchObject({ status: 400 });
     expect(fetch).not.toHaveBeenCalled();
@@ -54,5 +54,40 @@ describe('Google image dispatch', () => {
     seed(); vi.spyOn(global, 'fetch').mockResolvedValue(new Response('{"error":"quota"}', { status: 429, headers: { 'Retry-After': '10' } }));
     const error = await runImageGeneration(MODEL, { prompt: 'circle' }).catch(e => e);
     expect(error).toMatchObject({ status: 429, retryAfterMs: 10000 });
+  });
+  it('rejects an unsuccessful response flagged by promptFeedback', async () => {
+    seed(); vi.spyOn(global, 'fetch').mockResolvedValue(Response.json({ promptFeedback: { blockReason: 'SAFETY' } }));
+    await expect(runImageGeneration(MODEL, { prompt: 'circle' })).rejects.toMatchObject({ status: 502 });
+  });
+  it('rejects an image whose declared mimeType contradicts its bytes', async () => {
+    seed();
+    vi.spyOn(global, 'fetch').mockResolvedValue(Response.json({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: image } }] } }] }));
+    await expect(runImageGeneration(MODEL, { prompt: 'circle' })).rejects.toMatchObject({ status: 502 });
+  });
+  it('maps non-exact sizes to the nearest supported aspect ratio', async () => {
+    seed(); const fetch = vi.spyOn(global, 'fetch').mockResolvedValue(ok(image));
+    await runImageGeneration(MODEL, { prompt: 'portrait', size: '768x1024' });
+    expect(JSON.parse(String(fetch.mock.calls[0][1]?.body)).generationConfig.imageConfig).toEqual({ aspectRatio: '3:4' });
+  });
+});
+
+describe('Google image editing', () => {
+  it('passes validated source images as inlineData ahead of the prompt', async () => {
+    seed(); const fetch = vi.spyOn(global, 'fetch').mockResolvedValue(ok(image));
+    const result = await runImageGeneration(MODEL, { prompt: 'turn the object red', image: [image] });
+    expect(result.platform).toBe('google');
+    const body = JSON.parse(String(fetch.mock.calls[0][1]?.body));
+    expect(body.contents[0].parts).toEqual([
+      { inlineData: { mimeType: 'image/jpeg', data: image } },
+      { text: 'turn the object red' },
+    ]);
+  });
+  it('edits with up to three source images and refuses a fourth', async () => {
+    seed(); const fetch = vi.spyOn(global, 'fetch').mockResolvedValue(ok(image));
+    await runImageGeneration(MODEL, { prompt: 'combine', image: [image, image, image] });
+    expect(JSON.parse(String(fetch.mock.calls[0][1]?.body)).contents[0].parts).toHaveLength(4);
+    fetch.mockClear();
+    await expect(runImageGeneration(MODEL, { prompt: 'combine', image: [image, image, image, image] })).rejects.toMatchObject({ status: 400 });
+    expect(fetch).not.toHaveBeenCalled();
   });
 });

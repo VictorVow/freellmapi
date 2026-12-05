@@ -480,11 +480,12 @@ function wrapPcmAsWav(pcm: Buffer, sampleRate: number): Buffer {
   return Buffer.concat([header, pcm]);
 }
 
-/** Adapters that can take a source image for editing. Cloudflare's FLUX.2
- *  deployments accept `input_image_N` on their multipart flavor only; AI
- *  Horde takes `source_image` on its native v2 API. */
+/** Adapters that can take a source image for editing. Google Gemini accepts
+ *  inlineData, Cloudflare's FLUX.2 deployments accept `input_image_N` on their
+ *  multipart flavor only; AI Horde takes `source_image` on its native v2 API. */
 function canEditImageRow(row: MediaModelRow): boolean {
   if (row.platform === 'aihorde') return true;
+  if (row.platform === 'google') return row.model_id === 'gemini-2.5-flash-image';
   if (row.platform === 'cloudflare') return mediaRequestStyle(row) === 'multipart';
   return false;
 }
@@ -757,25 +758,48 @@ async function callImageProvider(
       // Gemini image models (the Nano Banana family) answer generateContent on
       // the same host and credential as the audio case below; the rendered
       // image arrives as inlineData inside the candidate's parts, possibly
-      // alongside text parts. Only ids verified on the free tier are routed —
-      // a catalog row beyond the allowlist fails here before any provider call.
+      // alongside text parts. Editing is the same call with the source images
+      // as inlineData parts ahead of the prompt. Only ids verified against a
+      // live key are routed — a catalog row beyond the allowlist fails here
+      // before any provider call.
       if (!key) throw new MediaError('google API key required', 401);
       if (row.model_id !== 'gemini-2.5-flash-image') {
-        throw new MediaError('google images support only the tested free gemini-2.5-flash-image route', 400);
+        throw new MediaError('google images support only the tested gemini-2.5-flash-image route', 400);
       }
-      if (p.n !== undefined && p.n !== 1) throw new MediaError('google image models return one image per request', 400);
-      // Gemini takes an aspectRatio, not pixel dimensions; the common OpenAI
-      // sizes map onto it. Anything else is refused rather than silently
-      // re-shaped.
-      const aspect: Record<string, string> = { '1024x1024': '1:1', '1792x1024': '16:9', '1024x1792': '9:16' };
-      const ratio = p.size === undefined ? undefined : aspect[p.size];
-      if (p.size !== undefined && !ratio) {
-        throw new MediaError('google image models accept only 1024x1024, 1792x1024 or 1024x1792', 400);
+      if ((p.n ?? 1) !== 1) throw new MediaError('google image models return one image per request', 400);
+      if ((p.inputImages?.length ?? 0) > 3) {
+        throw new MediaError('google image editing accepts at most three source images', 400);
+      }
+      // Gemini takes an aspectRatio, not pixel dimensions. The requested size
+      // maps to the nearest ratio the model supports; sizes with no close
+      // ratio are refused rather than silently re-shaped.
+      let ratio: string | undefined;
+      if (p.size !== undefined) {
+        const [width, height] = parseSize(p.size);
+        const want = width / height;
+        const supportedRatios: Array<[string, number]> = [
+          ['1:1', 1], ['3:2', 3 / 2], ['2:3', 2 / 3], ['3:4', 3 / 4],
+          ['4:3', 4 / 3], ['4:5', 4 / 5], ['5:4', 5 / 4],
+          ['9:16', 9 / 16], ['16:9', 16 / 9], ['21:9', 21 / 9],
+        ];
+        const closest = supportedRatios.reduce((best, current) =>
+          Math.abs(current[1] - want) < Math.abs(best[1] - want) ? current : best);
+        if (Math.abs(closest[1] - want) / closest[1] > 0.05) {
+          throw new MediaError('google image models cannot honor that size; supported aspect ratios are 1:1, 3:2, 2:3, 3:4, 4:3, 4:5, 5:4, 9:16, 16:9 and 21:9', 400);
+        }
+        ratio = closest[0];
       }
       if (!cpuCanRunSharp()) throw new MediaError('google images require a compatible image decoder', 502);
       let sharp: typeof import('sharp').default;
       try { sharp = (await import('sharp')).default; }
       catch { throw new MediaError('google images require the optional image decoder', 502); }
+      const parts: Array<Record<string, unknown>> = [];
+      if (p.inputImages?.length) {
+        for (const input of p.inputImages) {
+          parts.push({ inlineData: { mimeType: input.mime, data: input.bytes.toString('base64') } });
+        }
+      }
+      parts.push({ text: p.prompt });
       const r = await mediaFetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${row.model_id}:generateContent`,
         'google',
@@ -784,7 +808,7 @@ async function callImageProvider(
           method: 'POST', redirect: 'error',
           headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
           body: JSON.stringify({
-            contents: [{ parts: [{ text: p.prompt }] }],
+            contents: [{ parts }],
             generationConfig: {
               responseModalities: ['TEXT', 'IMAGE'],
               ...(ratio ? { imageConfig: { aspectRatio: ratio } } : {}),
@@ -796,14 +820,22 @@ async function callImageProvider(
       );
       const body = await boundedMediaJson(r, 32 * 1024 * 1024) as {
         candidates?: { content?: { parts?: ({ inlineData?: { mimeType?: unknown; data?: unknown } } | null)[] } }[];
+        promptFeedback?: { blockReason?: unknown };
+        error?: unknown;
       } | null;
-      const b64 = body?.candidates?.[0]?.content?.parts?.find(part => typeof part?.inlineData?.data === 'string')?.inlineData?.data as string;
-      if (!b64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) throw new MediaError('google returned no inline image', 502);
-      const bytes = Buffer.from(b64, 'base64');
-      const png = bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
-      const jpeg = bytes.length > 4 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255 && bytes[bytes.length - 2] === 255 && bytes[bytes.length - 1] === 217;
-      const webp = bytes.length > 12 && bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP';
-      if (!png && !jpeg && !webp) throw new MediaError('google returned no recognized image', 502);
+      if (!body || body.error || body.promptFeedback?.blockReason) {
+        throw new MediaError('google returned an unsuccessful image response', 502);
+      }
+      const part = body.candidates?.[0]?.content?.parts?.find(p => typeof p?.inlineData?.data === 'string')?.inlineData as
+        { data: string; mimeType?: unknown } | undefined;
+      if (!part || !/^[A-Za-z0-9+/]+={0,2}$/.test(part.data)) throw new MediaError('google returned no inline image', 502);
+      const bytes = Buffer.from(part.data, 'base64');
+      const mime = sniffImageMime(bytes);
+      if (!mime || !mime.startsWith('image/')) throw new MediaError('google returned no recognized image', 502);
+      if (typeof part.mimeType === 'string' && part.mimeType !== mime) {
+        throw new MediaError('google returned an image with mismatched MIME type', 502);
+      }
+      const b64 = part.data;
       try { await sharp(bytes, { limitInputPixels: 16 * 1024 * 1024, failOn: 'warning' }).stats(); }
       catch { throw new MediaError('google returned an invalid or oversized image', 502); }
       return [{ b64_json: b64 }];
@@ -1733,7 +1765,7 @@ export async function runImageGeneration(
     } while (row.platform === 'custom' || hordeAnonymousRetry);
   }
   if (params.image?.length && !lastError) {
-    throw new MediaError('No image provider that can edit a source image (Cloudflare FLUX.2 or AI Horde) has a usable key.', 503);
+    throw new MediaError('No image provider that can edit a source image (Google Gemini, Cloudflare FLUX.2 or AI Horde) has a usable key.', 503);
   }
   throw chainError('image', lastError, hints);
 }

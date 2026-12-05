@@ -2,15 +2,21 @@
 
 Upstream issue: https://github.com/tashfeenahmed/freellmapi/issues/2264
 
-**Status: implemented.** Adapter + tests + discovery marker + docs row all
-landed; 6498 server tests green, `tsc` clean, eslint clean. Deviations from the
-plan below: the model allowlist is the single verified route
-`gemini-2.5-flash-image` (house rule — untested ids 400 before any call), and
-the discovery marker is the standalone `image` token. Google's current docs
-steer new work at the Interactions API (`/v1beta/interactions`), but the audio
-case's host/auth/inlineData pattern on `:generateContent` is what this case
-mirrors; `responseModalities: ['TEXT', 'IMAGE']` is the documented set for
-image output.
+**Status: implemented, txt2img + img2img editing.** Adapter + tests +
+discovery marker + docs row all landed; `tsc` clean, eslint clean. Editing
+(source images as `inlineData` parts ahead of the prompt, up to three inputs,
+via the `image` field that #2267 added to `/v1/images/generations`) folds in
+the approach Claven07 proposed in PR #2319, on top of this branch's decoder
+validation, MIME-mismatch check and `blockReason` handling. Aspect ratios map
+the requested size to the nearest supported ratio inside a 5% tolerance
+(refused 400 beyond it), rather than the original plan's exact-size table.
+Deviations from the plan below: the model allowlist is the single verified
+route `gemini-2.5-flash-image` (house rule — untested ids 400 before any
+call), and the discovery marker is the standalone `image` token. Google's
+current docs steer new work at the Interactions API (`/v1beta/interactions`),
+but the audio case's host/auth/inlineData pattern on `:generateContent` is
+what this case mirrors; `responseModalities: ['TEXT', 'IMAGE']` is the
+documented set for image output.
 
 **Live check (2026-12-03, real AI Studio key): every Google image model returns
 429 with `free_tier` `limit: 0` — image generation is paid-only at Google now.**
@@ -22,9 +28,10 @@ image output.
 gate) but a genuinely-free catalog has no google image row to ship until
 Google restores a free quota; PR on hold unless the maintainer wants it.
 
-Scope of this branch: **txt2img only**, one model, one request shape. img2img
-editing is the model's headline feature but needs new API surface — design below,
-defer to a follow-up PR per CONTRIBUTING's "one change" rule.
+Scope of this branch: one model, one request shape, txt2img and editing. The
+original plan deferred editing to a follow-up because it needed new API
+surface; #2267 has since landed that surface (`image` on generations), so
+editing is in scope here after all.
 
 ## What already exists
 
